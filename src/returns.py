@@ -35,6 +35,7 @@ def compute_rolling_ret(
         idx_end: str, 
         is_on_prompt_contract: bool,
         delta: float = 60/61,
+        #delta: float = 40/41,
         annualization_factor: int = 252,
 ):
 

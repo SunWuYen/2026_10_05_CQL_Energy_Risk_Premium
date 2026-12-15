@@ -5,8 +5,8 @@ tables, returns and figures to outputs/<style>/.
 
 Usage: python src/run_backtest.py
        python src/run_backtest.py --style csffm
-       python src/run_backtest.py --style cs
-       python src/run_backtest.py --style both
+       python src/run_backtest.py --style csvol
+       python src/run_backtest.py --style all
 """
 import argparse
 import numpy as np
@@ -15,17 +15,38 @@ import pandas as pd
 import config
 import plots
 from performance import summary_statistics
-from portfolio import StyleBase, StyleCSFFM, StyleCS, compute_return
+from portfolio import (
+    StyleBase, StyleCSFFM, StyleCSVol, compute_return,
+)
+from process_data import POSITION_COLUMNS
 from returns import compute_rolling_ret, fillna
 from signals import build_style_signals
 
 
+POSITION_MARKETS = {
+    #"CO": {"CO": 1.0, "CO1": 1.0},
+    #"CL": {"CL": 1.0, "CL1": 1.0, "CL2": 1.0},
+    #"NG": {
+    #    "NG": 1.0, "NG1": 0.25, "NG2": 0.25, "NG3": 0.25,
+    #    "NG4": 1.0, "NG5": 1.0, "NG6": 0.25,
+    #},
+}
+
+PRESSURE_POSITION_PAIRS = {
+    "comm_long": "comm_short",
+    "comm_short": "comm_long",
+    "m_money_long": "m_money_short",
+    "m_money_short": "m_money_long",
+}
+
+
 GROUP_MAP = {
-    "Natural Gas": ["NG"],
+    "Natural Gas": ["NG", "TZT"],
     "Ethanol": ["CUA"],
     "Propane": ["BAP"],
-    "Coal": ["MFE"],
-    "Petroleum Complex": ["CO", "CL", "QS", "HO", "XBW"]
+    "Coal": ["XA"],
+    "Crude Oil": ["CL", "CO"],
+    "Refined Products": ["QS", "HO", "XBW"],
 }
 
 
@@ -38,6 +59,24 @@ def load_data() -> tuple[pd.DataFrame, pd.DataFrame]:
         config.PRICE_EXPIRATION_FILE, sheet_name=1, header=0
     )
     return df_data, df_expiration
+
+
+def combine_position_markets(df_data: pd.DataFrame) -> pd.DataFrame:
+    """Aggregate related markets in main-contract equivalents."""
+    result = df_data.copy()
+    for ticker, markets in POSITION_MARKETS.items():
+        for suffix in POSITION_COLUMNS:
+            parts = []
+            for market, multiplier in markets.items():
+                position = df_data[f"{market}_{suffix}"]
+                if suffix in PRESSURE_POSITION_PAIRS:
+                    other = df_data[f"{market}_{PRESSURE_POSITION_PAIRS[suffix]}"]
+                    position = position.where(other.notna())
+                parts.append(position * multiplier)
+            result[f"{ticker}_{suffix}"] = pd.concat(parts, axis=1).sum(
+                axis=1, min_count=1
+            )
+    return result
 
 
 def add_rolling_returns(
@@ -159,7 +198,7 @@ def signals_by_product(
 def main(style_cls: type[StyleBase] = StyleCSFFM) -> dict:
     style_names = {
         StyleCSFFM: "csffm",
-        StyleCS: "cs",
+        StyleCSVol: "csvol",
     }
     if style_cls not in style_names:
         raise ValueError(f"Unsupported style class: {style_cls.__name__}")
@@ -170,6 +209,7 @@ def main(style_cls: type[StyleBase] = StyleCSFFM) -> dict:
     output_dir.mkdir(parents=True, exist_ok=True)
 
     df_data, df_expiration = load_data()
+    df_data = combine_position_markets(df_data)
     df_data = add_rolling_returns(df_data, df_expiration)
 
     period_start_plus_one = df_data.index[
@@ -251,23 +291,14 @@ def main(style_cls: type[StyleBase] = StyleCSFFM) -> dict:
         for sheet_name, statistics in table3_stats.items():
             statistics.to_excel(writer, sheet_name=sheet_name)
 
-    table4_periods = {
-        "Full Sample": (period_start_plus_one, config.PERIOD_END),
-        "Through Mar 2019": (period_start_plus_one, march_2019_end),
-        "Apr 2019-End": (
-            march_2019_end + pd.Timedelta(days=1),
-            config.PERIOD_END,
-        ),
-    }
-    table4_corr = pd.DataFrame(
+    table4_corr = pd.DataFrame.from_dict(
         {
-            pair_name: {
-                period_name: df_ret.loc[start:end, "EWI"].corr(
-                    pair_returns.loc[start:end]
-                )
-                for period_name, (start, end) in table4_periods.items()
-            }
-        }
+            period_name: period_returns.drop(columns="EWI").corrwith(
+                period_returns["EWI"]
+            )
+            for period_name, period_returns in table3_periods.items()
+        },
+        orient="index",
     )
     table4_corr.index.name = "Period"
     table4_corr.to_excel(output_dir / "Table4.xlsx")
@@ -319,16 +350,16 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Run energy risk premium backtests.")
     parser.add_argument(
         "--style",
-        choices=("csffm", "cs", "both"),
-        default="both",
-        help="Portfolio construction style to run (default: both).",
+        choices=("csffm", "csvol", "all"),
+        default="all",
+        help="Portfolio construction style to run (default: all).",
     )
     args = parser.parse_args()
 
     selected_styles = {
         "csffm": (StyleCSFFM,),
-        "cs": (StyleCS,),
-        "both": (StyleCSFFM, StyleCS),
+        "csvol": (StyleCSVol,),
+        "all": (StyleCSFFM, StyleCSVol),
     }[args.style]
     results = {
         style.__name__: main(style)

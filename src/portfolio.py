@@ -31,55 +31,20 @@ class StyleCSFFM(StyleBase):
             self.signal.sub(mean, axis=0)
             .div(std.replace(0, np.nan), axis=0)
         )
-        
-class StyleCS(StyleBase):
+
+class StyleCSVol(StyleCSFFM):
+    """Cross-sectional z-scores scaled by inverse rolling volatility."""
+
     def normalize_signal(self, df_data: pd.DataFrame):
-        normalized = pd.DataFrame(
-            np.nan,
-            index=self.signal.index,
-            columns=self.signal.columns,
-        )
-        overlap_count = 0
-        overlap_examples = []
-
-        for index, row in self.signal.iterrows():
-            valid = row.dropna()
-
-            if valid.empty:
-                continue
-
-            n = len(valid)
-            n_side = n // 2
-
-            temp = pd.Series(0.0, index=row.index)
-            long_index = valid.nlargest(n_side).index
-            short_index = valid.nsmallest(n_side).index
-            overlap = long_index.intersection(short_index, sort=False)
-            if not overlap.empty:
-                overlap_count += 1
-                if len(overlap_examples) < 5:
-                    overlap_examples.append(f"{index}: {overlap.tolist()}")
-
-            temp.loc[long_index] = 1.0
-            temp.loc[short_index] = -1.0
-
-            normalized.loc[index] = temp
-
-        if overlap_count:
-            print(
-                f"Warning: StyleCS {self.name!r}: long and short selections "
-                f"overlap on {overlap_count} date(s); short assignments "
-                f"overwrite long assignments. Examples: {overlap_examples}"
-            )
-
+        super().normalize_signal()
         df_vol = df_data.loc[
             self.signal.index,
             [f"{ticker}_rolling_vol" for ticker in self.signal.columns]
         ].copy()
         df_vol.columns = self.signal.columns
-        df_vol = df_vol.replace(0, np.nan)
-
-        self.normalized_signal = normalized.div(df_vol)
+        self.normalized_signal = self.normalized_signal.div(
+            df_vol.replace(0, np.nan)
+        )
 
 def compute_return(
     list_style,

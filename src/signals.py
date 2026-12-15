@@ -25,9 +25,6 @@ def _finalize(
     """Blank the warm-up period of one ticker's signal (in place)."""
     df.loc[df_data.index[:start_pos + window - 1], ticker] = np.nan
 
-def _mask_mfe(df: pd.DataFrame) -> None:
-    df.loc[config.MFE_SIGNAL_END:, "MFE"] = np.nan
-
 def _empty_signal(df_data: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(
         np.nan, index=df_data.index, columns=config.LIST_TICKERS
@@ -41,7 +38,6 @@ def term_structure(df_data: pd.DataFrame) -> pd.DataFrame:
             df_data[ticker + "1 Comdty"] / df_data[ticker + "2 Comdty"]
         ).rolling(window=WINDOW, min_periods=1).mean()
         _finalize(df, df_data, ticker, pos, WINDOW)
-    _mask_mfe(df)
     return df
 
 def hedging_pressure(df_data: pd.DataFrame) -> pd.DataFrame:
@@ -54,7 +50,6 @@ def hedging_pressure(df_data: pd.DataFrame) -> pd.DataFrame:
         ).rolling(window=WINDOW, min_periods=1).mean()
         df[ticker] = df[ticker].shift(COT_LAG)
         _finalize(df, df_data, ticker, pos+COT_LAG, WINDOW)
-    _mask_mfe(df)
     return df
 
 def speculative_pressure(df_data: pd.DataFrame) -> pd.DataFrame:
@@ -67,7 +62,6 @@ def speculative_pressure(df_data: pd.DataFrame) -> pd.DataFrame:
         ).rolling(window=WINDOW, min_periods=1).mean()
         df[ticker] = df[ticker].shift(COT_LAG)
         _finalize(df, df_data, ticker, pos+COT_LAG, WINDOW)
-    _mask_mfe(df)
     return df
 
 def momentum(df_data: pd.DataFrame) -> pd.DataFrame:
@@ -79,7 +73,6 @@ def momentum(df_data: pd.DataFrame) -> pd.DataFrame:
             .rolling(window=WINDOW, min_periods=1).sum()
         )
         _finalize(df, df_data, ticker, pos, WINDOW)
-    _mask_mfe(df)
     return df
 
 def value(df_data: pd.DataFrame) -> pd.DataFrame:
@@ -94,7 +87,6 @@ def value(df_data: pd.DataFrame) -> pd.DataFrame:
         df[ticker] = np.log(
             df[ticker].shift(VALUE_LAG) / df_data[f"{ticker}2 Comdty"]
         ).ffill()
-    _mask_mfe(df)
     return df
 
 def liquidity(df_data: pd.DataFrame) -> pd.DataFrame:
@@ -122,7 +114,6 @@ def liquidity(df_data: pd.DataFrame) -> pd.DataFrame:
         amivest = roll(dollar_volume) / roll(abs_ret)
         df[product] = -amivest * 10**-12
         _finalize(df, df_data, product, pos, LIQUIDITY_WINDOW)
-    _mask_mfe(df)
     return df
 
 def skewness(df_data: pd.DataFrame) -> pd.DataFrame:
@@ -134,7 +125,6 @@ def skewness(df_data: pd.DataFrame) -> pd.DataFrame:
             .rolling(window=WINDOW, min_periods=1).skew()
         )
         _finalize(df, df_data, ticker, pos, WINDOW)
-    _mask_mfe(df)
     return df
 
 def build_style_signals(

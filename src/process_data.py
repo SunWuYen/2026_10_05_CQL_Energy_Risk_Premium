@@ -9,7 +9,8 @@ DICT_TICKERS = {
     "QS": "ICE Gasoil Futures - ICE Futures Europe", 
     "HO": "022651", "HU": "111652", "XB": "111659", 
     "NG": "023651", "NG1": "023391", "NG2": "03565B", "NG3": "03565C", "NG4": "023A55", "NG5": "023A56", "NG6": "023392",
-    "DL": "025601", "CUA": "025651", "MFE": "024656", "BAP": "06665O"
+    "CUA": "025651", "BAP": "06665O",
+    "TZT": "", "XA": ""
 }
 
 # Position columns (without ticker prefix), in output order.
@@ -381,8 +382,10 @@ def main() -> pd.DataFrame:
     # ----------------------------------------------------------
     # Download CFTC data only once
     # ----------------------------------------------------------
-    cftc_contract_market_codes = [code for code in DICT_TICKERS.values() if not code.endswith("ICE Futures Europe")]
-
+    cftc_contract_market_codes = [
+        code for code in DICT_TICKERS.values()
+        if code and not code.endswith("ICE Futures Europe")
+    ]
     df_cot_all, df_dcot_all = get_cftc_datasets(
         client=client,
         contract_codes=cftc_contract_market_codes,
@@ -395,7 +398,7 @@ def main() -> pd.DataFrame:
                 ticker=ticker,
                 market_and_exchange_names = element
             )
-        else:
+        elif element:
             df_data = cftc_cot_dcot(
                 df_data=df_data,
                 df_cot_all=df_cot_all,
@@ -403,6 +406,8 @@ def main() -> pd.DataFrame:
                 ticker=ticker,
                 cftc_contract_market_code=element,
             )
+        else:
+            df_data[_ticker_columns(ticker, POSITION_COLUMNS)] = pd.NA
 
     # Convert data type from object to numeric type
     cot_suffixes = tuple(f"_{col}" for col in POSITION_COLUMNS)

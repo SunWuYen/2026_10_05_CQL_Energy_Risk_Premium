@@ -7,12 +7,18 @@ import pandas as pd
 import config
 
 
-def _finish(fig, save_path: Path | None, show: bool) -> None:
+def _finish(
+    fig,
+    save_path: Path | None,
+    show: bool,
+    plot_data: pd.DataFrame,
+) -> None:
     plt.tight_layout()
     if save_path is not None:
         save_path = Path(save_path)
         save_path.parent.mkdir(parents=True, exist_ok=True)
         fig.savefig(save_path, dpi=300, bbox_inches="tight")
+        plot_data.to_csv(save_path.with_suffix(".csv"), index_label="Date")
     if show:
         plt.show()
 
@@ -48,6 +54,7 @@ def plot_cumulative_returns(
         ax=ax,
         linewidth=1.5,
         alpha=0.7,
+        color=plt.get_cmap("tab20").colors[:len(regular_columns)],
     )
 
     # Highlight benchmark
@@ -84,7 +91,7 @@ def plot_cumulative_returns(
 
     ax.spines[["top", "right"]].set_visible(False)
 
-    _finish(fig, save_path, show)
+    _finish(fig, save_path, show, df_plot)
 
     return fig, ax
 
@@ -140,7 +147,7 @@ def plot_style_decomposition(
 
     ax.spines[["top", "right"]].set_visible(False)
 
-    _finish(fig, save_path, show)
+    _finish(fig, save_path, show, df_plot)
 
     return fig, ax
 
@@ -244,6 +251,6 @@ def plot_grouped_contribution(
 
     ax.spines[["top", "right"]].set_visible(False)
 
-    _finish(fig, save_path, show)
+    _finish(fig, save_path, show, df_cum_ret)
 
     return fig, ax

@@ -11,7 +11,7 @@ OUTPUTS_DIR = PROJECT_ROOT / "outputs"
 FIGURES_DIR = OUTPUTS_DIR / "figures"
 
 # Raw input files
-PRICE_EXPIRATION_FILE = DATA_RAW / "20260930_energy_futures_price_and_expiration.xlsx"
+PRICE_EXPIRATION_FILE = DATA_RAW / "20261130_energy_futures_price_and_expiration.xlsx"
 
 # Processed files (output of process_data.py)
 PROCESSED_DATA_FILE = DATA_PROCESSED / "processed_data.csv"
@@ -19,14 +19,11 @@ CFTC_COT_FILE = DATA_PROCESSED / "cftc_cot.csv"
 CFTC_DCOT_FILE = DATA_PROCESSED / "cftc_dcot.csv"
 
 # Backtest universe: tickers and their contract multipliers (same order)
-LIST_TICKERS = ["CO", "CL", "QS", "HO", "XBW", "NG", "CUA", "BAP", "MFE"]
-LIST_MULTIPLES = [1000, 1000, 100, 420, 420, 10000, 42000, 42000, 1000]
+LIST_TICKERS = ["CO", "CL", "QS", "HO", "XBW", "NG", "CUA", "BAP", "TZT", "XA"]
+LIST_MULTIPLES = [1000, 1000, 100, 42000, 42000, 10000, 42000, 42000, 730, 1000]
 
 PERIOD_START = "2011-01-01"
-PERIOD_END = "2026-08-31"
-
-# MFE signals are masked from this date onward (data no longer usable)
-MFE_SIGNAL_END = "2022-03-23"
+PERIOD_END = "2026-11-30"
 
 # Signal look-back windows (trading days)
 SIGNAL_WINDOW = 252
