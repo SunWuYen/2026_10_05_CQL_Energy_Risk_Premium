@@ -7,6 +7,7 @@ Usage: python src/run_backtest.py
        python src/run_backtest.py --style csffm
        python src/run_backtest.py --style csvol
        python src/run_backtest.py --style all
+       python src/run_backtest.py --style all --robustness
 """
 import argparse
 import numpy as np
@@ -24,8 +25,8 @@ from signals import build_style_signals
 
 
 POSITION_MARKETS = {
-    #"CO": {"CO": 1.0, "CO1": 1.0},
-    #"CL": {"CL": 1.0, "CL1": 1.0, "CL2": 1.0},
+    "CO": {"CO": 1.0, "CO1": 1.0},
+    "CL": {"CL": 1.0, "CL1": 1.0, "CL2": 1.0},
     #"NG": {
     #    "NG": 1.0, "NG1": 0.25, "NG2": 0.25, "NG3": 0.25,
     #    "NG4": 1.0, "NG5": 1.0, "NG6": 0.25,
@@ -195,7 +196,81 @@ def signals_by_product(
     return pd.concat(signals, names=["Style", "Date"])
 
 
-def main(style_cls: type[StyleBase] = StyleCSFFM) -> dict:
+def exclusion_ewi_styles(
+    base_styles: list[StyleBase], df_data: pd.DataFrame
+) -> dict[str, StyleBase]:
+    """EWI portfolio for every scenario in config.ROBUSTNESS_SCENARIOS.
+
+    The excluded tickers' raw signals are set to missing *before* the
+    cross-sectional standardisation, so z-scores (and, for CSVol, the
+    volatility scaling and gross normalisation) are recomputed over the
+    remaining contracts. The input styles are not modified.
+    """
+    result = {}
+    for label, excluded in config.ROBUSTNESS_SCENARIOS.items():
+        unknown = set(excluded) - set(config.LIST_TICKERS)
+        if unknown:
+            raise ValueError(f"Unknown tickers in scenario {label}: {unknown}")
+        scenario_styles = []
+        for base in base_styles:
+            signal = base.signal.copy()
+            signal[excluded] = np.nan
+            style = type(base)(base.name, signal=signal)
+            style.normalize_signal(df_data=df_data)
+            style.compute_weight()
+            scenario_styles.append(style)
+        ewi = equal_weight_style(scenario_styles, df_data)
+        ewi.name = label
+        result[label] = ewi
+    return result
+
+
+def robustness_table(
+    base_styles: list[StyleBase], df_data: pd.DataFrame
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Leave-some-out statistics for the EWI portfolio (Table 5).
+
+    Returns (table, returns). The table has one row per scenario with
+    full-sample statistics, sub-period Sharpe ratios and the largest absolute
+    weight; returns holds the daily EWI log returns of every scenario.
+    """
+    scenarios = exclusion_ewi_styles(base_styles, df_data)
+    df_ret, _, df_weight = compute_return(list(scenarios.values()), df_data)
+
+    start = df_data.index[df_data.index >= config.PERIOD_START][1]
+    returns = df_ret.loc[start:config.PERIOD_END, list(scenarios)]
+    in_sample = df_weight.index.get_level_values("Date") >= start
+    weights = df_weight.loc[in_sample]
+
+    stats = summary_statistics(returns)
+    table = pd.DataFrame(
+        {
+            "Sharpe (full)": stats.loc["Annualized Sharpe ratio"],
+            "NW t-stat": stats.loc["Newey-West t-statistics"],
+            "Mean (ann.)": stats.loc["Annualized Mean"],
+            "Vol (ann.)": stats.loc["Annualized StDev"],
+            "Max drawdown": stats.loc["Maximum drawdown"],
+        }
+    )
+    for label, (first, last) in config.ROBUSTNESS_SUBPERIODS.items():
+        sub_stats = summary_statistics(returns.loc[first:last])
+        table[f"Sharpe {label}"] = sub_stats.loc["Annualized Sharpe ratio"]
+    table["Largest weight"] = weights.abs().groupby(level="Style").max().max(
+        axis=1
+    )
+    table.insert(
+        0, "Contracts left",
+        [
+            len(config.LIST_TICKERS) - len(config.ROBUSTNESS_SCENARIOS[s])
+            for s in table.index
+        ],
+    )
+    return table.loc[list(scenarios)], returns
+
+
+def main(
+    style_cls: type[StyleBase] = StyleCSFFM, robustness: bool = False
+) -> dict:
     style_names = {
         StyleCSFFM: "csffm",
         StyleCSVol: "csvol",
@@ -311,6 +386,15 @@ def main(style_cls: type[StyleBase] = StyleCSFFM) -> dict:
         output_dir / "normalized_signal_by_product.csv"
     )
 
+    # Leave-some-out robustness (optional): outputs/<style>/Table5.xlsx
+    df_robustness = None
+    if robustness:
+        df_robustness, df_robustness_ret = robustness_table(
+            list_style[:-1], df_data   # the seven styles, without EWI
+        )
+        df_robustness.to_excel(output_dir / "Table5.xlsx")
+        df_robustness_ret.to_csv(output_dir / "robustness_ret.csv")
+
     # Figures
     plots.plot_cumulative_returns(
         df_ret,
@@ -342,7 +426,8 @@ def main(style_cls: type[StyleBase] = StyleCSFFM) -> dict:
         "df_ret_by_product": df_ret_by_product,
         "df_weight_by_product": df_weight_by_product,
         "df_signal_by_product": df_signal_by_product,
-        "df_normalized_signal_by_product": df_normalized_signal_by_product
+        "df_normalized_signal_by_product": df_normalized_signal_by_product,
+        "df_robustness": df_robustness,
     }
 
 
@@ -354,6 +439,12 @@ if __name__ == "__main__":
         default="all",
         help="Portfolio construction style to run (default: all).",
     )
+    parser.add_argument(
+        "--robustness",
+        action="store_true",
+        help="Also run the leave-some-out EWI scenarios in "
+             "config.ROBUSTNESS_SCENARIOS (writes Table 5.xlsx).",
+    )
     args = parser.parse_args()
 
     selected_styles = {
@@ -362,6 +453,6 @@ if __name__ == "__main__":
         "all": (StyleCSFFM, StyleCSVol),
     }[args.style]
     results = {
-        style.__name__: main(style)
+        style.__name__: main(style, robustness=args.robustness)
         for style in selected_styles
     }

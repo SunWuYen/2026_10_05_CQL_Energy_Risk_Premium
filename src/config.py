@@ -33,3 +33,23 @@ VALUE_LAG = int(4.5 * 252)
 # COT reports are as of Tuesday but released Friday: lag positioning
 # signals by 3 trading-day rows to avoid look-ahead
 COT_RELEASE_LAG = 3
+
+# Leave-some-out robustness (run_backtest.py --robustness).
+# Scenario label -> tickers removed from the cross-section before the signals
+# are standardised, so z-scores and weights are recomputed over the rest.
+ROBUSTNESS_SCENARIOS = {
+    "Base": [],
+    "Drop NG": ["NG"],
+    "Drop TZT": ["TZT"],
+    "Drop CUA": ["CUA"],
+    "Drop XA": ["XA"],
+    "Drop natgas (TZT+NG)": ["TZT", "NG"],
+    "Drop natgas+CUA": ["TZT", "NG", "CUA"],
+    "Drop natgas+CUA+coal": ["TZT", "NG", "CUA", "XA"],
+    "Petro only (drop natgas+CUA+coal+propane)": ["TZT", "NG", "CUA", "XA", "BAP"],
+}
+ROBUSTNESS_SUBPERIODS = {          # label -> (start, end) of the sub-sample
+    "Through Mar 2019": (None, "2019-03-31"),
+    "Apr 2019-End": ("2019-04-01", None),
+    "2024-End": ("2024-01-01", None),
+}

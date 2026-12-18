@@ -15,9 +15,9 @@ read as indicating that it is implemented.
 
 | Module | Script | Status | Output |
 |---|---|---|---|
-| 1. Process data | `src/process_data.py` | done | `data/processed/` |
-| 2. Cross-sectional backtest (signals, portfolios, returns, tables) | `src/run_backtest.py` (uses `returns.py`, `signals.py`, `portfolio.py`, `performance.py`) | done | `outputs/<style>/` |
-| 3. Plots | `src/plots.py` (called from `run_backtest.py`) | basic | `outputs/<style>/figures/` |
+| 1. Process data | `src/process_data.py` | Implemented; needs local market files and CFTC API access | `data/processed/` |
+| 2. Cross-sectional backtest | `src/run_backtest.py` (uses `returns.py`, `signals.py`, `portfolio.py`, `performance.py`) | Implemented: CSFFM and CSVOL; leave-some-out is optional | `outputs/<style>/` |
+| 3. Plots | `src/plots.py` (called from `run_backtest.py`) | Partial: returns and contribution plots; no dynamic allocation plot | `outputs/<style>/figures/` |
 
 `src/config.py` holds all paths (relative to the project root), so scripts can be run from anywhere.
 
@@ -51,9 +51,9 @@ Place these in `data/raw/`:
 
 CFTC legacy and disaggregated COT data are downloaded at run time from the
 CFTC public reporting API (Socrata), so processing requires an internet
-connection. The API extracts are also saved under `data/processed/`; retain
-those files with the processed dataset when you need to reproduce a run, since
-the public source can be revised.
+connection. The API extracts are also saved under `data/processed/` as
+snapshots because the public source can be revised. `process_data.py` currently
+downloads fresh API data on each run; it does not reuse those saved snapshots.
 
 The November 2026 workbook's price and volume sheets both extend through
 November 30.
@@ -62,15 +62,37 @@ The backtest universe includes 10 energy and commodity futures contracts:
 - **CO** (Brent Crude), **CL** (WTI Crude), **QS** (Gasoil)
 - **HO** (Heating Oil), **XBW** (Refined Products - combines HU and XB)
 - **NG** (Natural Gas), **CUA** (Ethanol), **BAP** (Propane)
-- **TZT** (Dutch TTF Natural Gas), **XA** (Coal)
+- **TZT** (Dutch TTF Natural Gas), **XA** (API2 Coal)
 
-Positioning for CO, CL and NG is not aggregated with the related markets
-CO1, CL1-2 and NG1-6; those columns are dropped before signals are built.
+For positioning signals, CO aggregates ICE Brent (CO) with the NYMEX Brent
+look-alike (CO1), and CL aggregates NYMEX WTI (CL), ICE WTI (CL1) and the
+NYMEX WTI financial contract (CL2), with each market included at a 1:1
+multiplier. NG positioning is not aggregated with NG1-6. The unused
+related-market position columns are dropped before signals are built; price
+series and returns are not aggregated.
 For XBW, legacy COT positions for HU and XB are added when both are available,
 and otherwise the available value is used. XBW disaggregated positioning comes
 from XB only; its prices and volume come from the workbook's XBW series.
 TZT and XA have no COT positioning in this pipeline, so they do not have
 hedging-pressure or speculative-pressure signals.
+
+## Portfolio methodology
+
+The backtest reports January 2011 through November 2026. It builds seven
+signals: term structure, commercial hedging pressure, managed-money
+speculative pressure, momentum, value, liquidity, and skewness. Signals are
+standardized across the available contracts at each date. The two positioning
+signals are unavailable for TTF and API2 coal, leaving five signals for those
+contracts and seven for the other eight.
+
+`csffm` is the FFM-style construction: each signal's standardized values are
+normalized to unit gross exposure. EWI averages the available normalized
+signals by contract and then normalizes the combined portfolio to unit gross
+exposure. `csvol` divides each standardized signal by that contract's
+exponentially weighted volatility before unit-gross normalization. Volatility
+uses a daily decay of `60/61` (about a 42-trading-day half-life) and is
+unavailable until 63 valid daily returns are observed. This inverse-volatility
+scaling does not enforce zero net exposure or equal risk contributions.
 
 ## Run
 
@@ -85,6 +107,7 @@ python src/run_backtest.py
 python src/run_backtest.py --style csffm
 python src/run_backtest.py --style csvol
 python src/run_backtest.py --style all
+python src/run_backtest.py --style all --robustness
 ```
 
 Reads `data/processed/processed_data.csv` and writes `Table2_PanelA.csv`,
@@ -94,14 +117,34 @@ Reads `data/processed/processed_data.csv` and writes `Table2_PanelA.csv`,
 `outputs/csffm/` or `outputs/csvol/`.
 Figures are saved as PNG files at 300 DPI.
 Each figure also has a same-named CSV in its `figures/` folder containing the
-date-indexed data plotted in that figure. Product contributions are also
-grouped by commodity type (Natural Gas, Ethanol, Propane, Coal, Crude Oil,
-and Refined Products) for sectoral analysis.
+date-indexed data plotted in that figure. The automated plots are cumulative
+strategy returns, EWI product contributions, and EWI grouped contributions by
+commodity type (Natural Gas, Ethanol, Propane, Coal, Crude Oil, and Refined
+Products). The paper's dynamic allocation figure is not generated by the
+current plotting pipeline.
 Running without `--style` (or using `--style all`) runs both styles, each
 in its own folder. Select a style to run it alone.
-CSVOL (`--style csvol`) divides the CSFFM cross-sectional z-score by the
-product's exponentially weighted rolling volatility, then normalizes weights
-to unit gross exposure. Unlike CSFFM, CSVOL weights need not sum to zero.
+`Table2_PanelA.csv` contains contract return statistics; `Table2_PanelB.csv`
+contains the mean raw signal by strategy and contract. `Table3.xlsx` reports
+strategy performance for the full sample and two subperiods, including EWI
+and Long CUA Short NG. `Table4.xlsx` reports each strategy's return
+correlation with EWI over those periods.
+CSVOL (`--style csvol`) uses the inverse-volatility scaling described above;
+unlike CSFFM's individual signal portfolios, it does not enforce zero net
+exposure.
+Add `--robustness` to run a leave-some-out analysis for the EWI portfolio.
+For each configured scenario, excluded products are removed from each
+strategy's cross-section before signals are standardized; the strategy signals
+and EWI weights are then recomputed over the remaining products. Scenarios
+currently remove NG, TZT, CUA, or XA individually; remove `(TZT, NG)`,
+`(TZT, NG, CUA)`, or `(TZT, NG, CUA, XA)`; or use the petro-only universe by
+also removing BAP. The `Base` scenario keeps the full 10-product universe.
+This optional run writes `Table5.xlsx` (contracts left, full-sample
+annualized mean and volatility, Sharpe ratio, Newey-West t-statistic, maximum
+drawdown, Sharpe ratios through March 2019, from April 2019 onward, and from
+January 2024 onward, plus largest absolute weight) and
+`robustness_ret.csv` (daily EWI log returns) in each selected style's output
+folder. It is not run by default.
 The product-level files have style and date index columns followed by product
 columns. The signal files contain same-day raw and standardized signals
 (volatility-scaled for CSVOL), respectively; these are not the final weights.
@@ -109,12 +152,9 @@ EWI has no raw signal, so its raw entries are missing. The weight
 file contains the prior month-end weights actually applied to each day's
 return, with zeros outside the backtest calculation period. Like the product
 return file, these files include EWI but not the separately reported CUA/NG pair.
-`Table3.xlsx` contains full-sample statistics and separate statistics for
-the sample through March 2019 and April 2019 onward, including a separate
-Long CUA Short NG portfolio. Its CSFFM weights are +0.5/-0.5. CSVOL uses
-z-scores divided by rolling volatility, normalized to unit gross exposure.
-`Table4.xlsx` reports each strategy's daily return correlation with EWI,
-including the CUA/NG portfolio, for the same sample periods.
+The static Long CUA Short NG portfolio uses +0.5/-0.5 weights under CSFFM;
+CSVOL scales those signals by rolling volatility before unit-gross
+normalization.
 Tickers, contract multipliers and the sample period are set in `src/config.py`.
 
 The backtest applies month-end weights starting on the following observation,
