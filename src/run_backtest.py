@@ -98,7 +98,7 @@ def add_rolling_returns(
         df_data[price_cols].notna().any(axis=1)
         | df_data[oi_cols].notna().any(axis=1)
     )
-    df_data = df_data.loc[valid_index]
+    df_data = df_data.loc[valid_index].copy()
 
     for ticker in config.LIST_TICKERS:
         idx_start, idx_end = fillna(ticker, df_data)
@@ -151,11 +151,20 @@ def equal_weight_style(
         raise ValueError("Cannot build EWI without any style portfolios.")
 
     style = type(list_style[0])("EWI")
+    stacked_signals = np.stack(
+        [s.normalized_signal.values for s in list_style]
+    )
+    available_count = np.sum(
+        ~np.isnan(stacked_signals), axis=0
+    )
+    average_signal = np.divide(
+        np.nansum(stacked_signals, axis=0),
+        available_count,
+        out=np.full_like(stacked_signals[0], np.nan, dtype=float),
+        where=available_count > 0,
+    )
     style.normalized_signal = pd.DataFrame(
-        np.nanmean(
-            np.stack([s.normalized_signal.values for s in list_style]),
-            axis=0,
-        ),
+        average_signal,
         index=df_data.index,
         columns=config.LIST_TICKERS,
     )

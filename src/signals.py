@@ -34,9 +34,15 @@ def term_structure(df_data: pd.DataFrame) -> pd.DataFrame:
     df = _empty_signal(df_data)
     for ticker in config.LIST_TICKERS:
         pos = _first_valid_position(df_data, [f"{ticker}1 Comdty",f"{ticker}2 Comdty"])
-        df[ticker] = np.log(
+        contract_ratio = (
             df_data[ticker + "1 Comdty"] / df_data[ticker + "2 Comdty"]
-        ).rolling(window=WINDOW, min_periods=1).mean()
+        ).where(
+            (df_data[ticker + "1 Comdty"] > 0)
+            & (df_data[ticker + "2 Comdty"] > 0)
+        )
+        df[ticker] = np.log(contract_ratio).rolling(
+            window=WINDOW, min_periods=1
+        ).mean()
         _finalize(df, df_data, ticker, pos, WINDOW)
     return df
 
@@ -84,9 +90,13 @@ def value(df_data: pd.DataFrame) -> pd.DataFrame:
             .rolling(window=WINDOW, min_periods=1).mean()
         )
         _finalize(df, df_data, ticker, pos, WINDOW)
-        df[ticker] = np.log(
+        value_ratio = (
             df[ticker].shift(VALUE_LAG) / df_data[f"{ticker}2 Comdty"]
-        ).ffill()
+        ).where(
+            (df[ticker].shift(VALUE_LAG) > 0)
+            & (df_data[f"{ticker}2 Comdty"] > 0)
+        )
+        df[ticker] = np.log(value_ratio).ffill()
     return df
 
 def liquidity(df_data: pd.DataFrame) -> pd.DataFrame:
