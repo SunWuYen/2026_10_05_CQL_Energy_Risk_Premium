@@ -1,3 +1,12 @@
+"""Build raw, date-indexed signals with one column per configured product.
+
+Look-back windows count dataframe rows, not non-missing observations. After
+the initial warm-up, rolling calculations may use fewer observations than the
+window length when inputs are missing.
+"""
+
+import warnings
+
 import numpy as np
 import pandas as pd
 
@@ -11,7 +20,7 @@ COT_LAG = config.COT_RELEASE_LAG
 
 
 def _first_valid_position(df_data: pd.DataFrame, columns: list[str]) -> int:
-    """Position of the first row where all columns are non-null."""
+    """Find the first row with all columns present, or the final row if none."""
     valid = df_data[columns].notnull().all(axis=1).values
     return int(valid.argmax()) if valid.any() else len(valid) - 1
 
@@ -22,7 +31,7 @@ def _finalize(
     start_pos: int,
     window: int,
 ) -> None:
-    """Blank the warm-up period of one ticker's signal (in place)."""
+    """Blank the initial window of rows after the first available input."""
     df.loc[df_data.index[:start_pos + window - 1], ticker] = np.nan
 
 def _empty_signal(df_data: pd.DataFrame) -> pd.DataFrame:
@@ -31,6 +40,7 @@ def _empty_signal(df_data: pd.DataFrame) -> pd.DataFrame:
     )
 
 def term_structure(df_data: pd.DataFrame) -> pd.DataFrame:
+    """Average log(M1 / M2) over the signal window, excluding nonpositive prices."""
     df = _empty_signal(df_data)
     for ticker in config.LIST_TICKERS:
         pos = _first_valid_position(df_data, [f"{ticker}1 Comdty",f"{ticker}2 Comdty"])
@@ -47,6 +57,11 @@ def term_structure(df_data: pd.DataFrame) -> pd.DataFrame:
     return df
 
 def hedging_pressure(df_data: pd.DataFrame) -> pd.DataFrame:
+    """Average commercial (short - long) / (short + long), then lag the result.
+
+    The lag is measured in dataframe rows and approximates the COT release
+    delay; it does not account for delayed releases.
+    """
     df = _empty_signal(df_data)
     for ticker in config.LIST_TICKERS:
         pos = _first_valid_position(df_data, [f"{ticker}_comm_short",f"{ticker}_comm_long"])
@@ -59,6 +74,11 @@ def hedging_pressure(df_data: pd.DataFrame) -> pd.DataFrame:
     return df
 
 def speculative_pressure(df_data: pd.DataFrame) -> pd.DataFrame:
+    """Average managed-money (long - short) / (long + short), then lag it.
+
+    The lag is measured in dataframe rows and approximates the COT release
+    delay; it does not account for delayed releases.
+    """
     df = _empty_signal(df_data)
     for ticker in config.LIST_TICKERS:
         pos = _first_valid_position(df_data, [f"{ticker}_m_money_long",f"{ticker}_m_money_short"])
@@ -71,6 +91,7 @@ def speculative_pressure(df_data: pd.DataFrame) -> pd.DataFrame:
     return df
 
 def momentum(df_data: pd.DataFrame) -> pd.DataFrame:
+    """Sum each product's rolling-contract log returns over the signal window."""
     df = _empty_signal(df_data)
     for ticker in config.LIST_TICKERS:
         pos = _first_valid_position(df_data, [f"{ticker}_rolling_ret"])
@@ -82,6 +103,11 @@ def momentum(df_data: pd.DataFrame) -> pd.DataFrame:
     return df
 
 def value(df_data: pd.DataFrame) -> pd.DataFrame:
+    """Compare a lagged rolling M2 price mean with the current M2 price.
+
+    The signal is log(lagged mean / current price); both must be positive.
+    The resulting signal is forward-filled, including across missing prices.
+    """
     df = _empty_signal(df_data)
     for ticker in config.LIST_TICKERS:
         pos = _first_valid_position(df_data, [f"{ticker}2 Comdty"])
@@ -100,6 +126,19 @@ def value(df_data: pd.DataFrame) -> pd.DataFrame:
     return df
 
 def liquidity(df_data: pd.DataFrame) -> pd.DataFrame:
+    """Calculate negative Amivest liquidity from matched daily observations.
+
+    Divide the rolling sum of M2 price times volume and contract multiplier
+    by the rolling sum of absolute product returns, then multiply by -1e-12.
+    A zero return sum can produce an infinite signal.
+    """
+    if len(config.LIST_TICKERS) != len(config.LIST_MULTIPLES):
+        warnings.warn(
+            "LIST_TICKERS and LIST_MULTIPLES have different lengths; "
+            "liquidity signals will be calculated only for paired entries.",
+            UserWarning,
+            stacklevel=2,
+        )
     df = _empty_signal(df_data)
     for product, multiple in zip(config.LIST_TICKERS, config.LIST_MULTIPLES):
         pos = _first_valid_position(
@@ -127,6 +166,7 @@ def liquidity(df_data: pd.DataFrame) -> pd.DataFrame:
     return df
 
 def skewness(df_data: pd.DataFrame) -> pd.DataFrame:
+    """Calculate negative rolling sample skewness of product log returns."""
     df = _empty_signal(df_data)
     for ticker in config.LIST_TICKERS:
         pos = _first_valid_position(df_data, [f"{ticker}_rolling_ret"])
@@ -140,7 +180,10 @@ def skewness(df_data: pd.DataFrame) -> pd.DataFrame:
 def build_style_signals(
     df_data: pd.DataFrame, style_cls: type[StyleBase]
 ) -> list[StyleBase]:
-    """Style signals in reporting order, wrapped in the given style class"""
+    """Wrap the seven raw signals in the given style class, in reporting order.
+
+    The resulting styles still need normalization and weight calculation.
+    """
     return [
         style_cls("TS", signal=term_structure(df_data)),
         style_cls("HP_COM", signal=hedging_pressure(df_data)),

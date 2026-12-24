@@ -3,11 +3,14 @@
 Reads data/processed/processed_data.csv (output of process_data.py) and writes
 tables, returns and figures to outputs/<style>/.
 
-Usage: python src/run_backtest.py
-       python src/run_backtest.py --style csffm
-       python src/run_backtest.py --style csvol
-       python src/run_backtest.py --style all
-       python src/run_backtest.py --style all --robustness
+Usage:
+python src/run_backtest.py
+python src/run_backtest.py --style csffm
+python src/run_backtest.py --style csvol
+python src/run_backtest.py --style all
+python src/run_backtest.py --style csffm --robustness
+python src/run_backtest.py --style csvol --robustness
+python src/run_backtest.py --style all --robustness
 """
 import argparse
 import numpy as np
@@ -145,14 +148,17 @@ def drop_unused_columns(df_data: pd.DataFrame) -> pd.DataFrame:
 def equal_weight_style(
     list_style: list[StyleBase], df_data: pd.DataFrame
 ) -> StyleBase:
-    """EWI: average of the normalized signals of all style portfolios."""
+    """Average normalized signals aligned by date and product to construct EWI."""
 
     if not list_style:
         raise ValueError("Cannot build EWI without any style portfolios.")
 
     style = type(list_style[0])("EWI")
     stacked_signals = np.stack(
-        [s.normalized_signal.values for s in list_style]
+        [
+            s.normalized_signal.loc[df_data.index, config.LIST_TICKERS].to_numpy()
+            for s in list_style
+        ]
     )
     available_count = np.sum(
         ~np.isnan(stacked_signals), axis=0
@@ -261,7 +267,9 @@ def robustness_table(
             "Max drawdown": stats.loc["Maximum drawdown"],
         }
     )
-    for label, (first, last) in config.ROBUSTNESS_SUBPERIODS.items():
+    for label, (first, last) in config.PERFORMANCE_SUBPERIODS.items():
+        if label == "Full sample":
+            continue
         sub_stats = summary_statistics(returns.loc[first:last])
         table[f"Sharpe {label}"] = sub_stats.loc["Annualized Sharpe ratio"]
     table["Largest weight"] = weights.abs().groupby(level="Style").max().max(
@@ -357,15 +365,9 @@ def main(
     df_table3_returns[pair_name] = pair_returns.reindex(
         df_table3_returns.index
     )
-    march_2019_end = pd.Timestamp("2019-03-31")
     table3_periods = {
-        "Full Sample": df_table3_returns,
-        "Through Mar 2019": df_table3_returns.loc[
-            period_start_plus_one:march_2019_end
-        ],
-        "Apr 2019-End": df_table3_returns.loc[
-            march_2019_end + pd.Timedelta(days=1):config.PERIOD_END
-        ],
+        label: df_table3_returns.loc[start:end]
+        for label, (start, end) in config.PERFORMANCE_SUBPERIODS.items()
     }
     table3_stats = {
         name: summary_statistics(period_returns)
@@ -440,28 +442,35 @@ def main(
     }
 
 
-if __name__ == "__main__":
+def cli(argv: list[str] | None = None) -> dict:
     parser = argparse.ArgumentParser(description="Run energy risk premium backtests.")
     parser.add_argument(
         "--style",
         choices=("csffm", "csvol", "all"),
-        default="all",
         help="Portfolio construction style to run (default: all).",
     )
     parser.add_argument(
         "--robustness",
-        action="store_true",
-        help="Also run the leave-some-out EWI scenarios in "
-             "config.ROBUSTNESS_SCENARIOS (writes Table 5.xlsx).",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Run leave-some-out EWI scenarios; enabled by default only "
+             "when --style is omitted.",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    robustness = (
+        args.robustness if args.robustness is not None else args.style is None
+    )
 
     selected_styles = {
         "csffm": (StyleCSFFM,),
         "csvol": (StyleCSVol,),
         "all": (StyleCSFFM, StyleCSVol),
-    }[args.style]
-    results = {
-        style.__name__: main(style, robustness=args.robustness)
+    }[args.style or "all"]
+    return {
+        style.__name__: main(style, robustness=robustness)
         for style in selected_styles
     }
+
+
+if __name__ == "__main__":
+    results = cli()

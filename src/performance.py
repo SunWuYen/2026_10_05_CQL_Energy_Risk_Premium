@@ -1,7 +1,11 @@
+import warnings
+
 import numpy as np
 import pandas as pd
 from scipy.stats import norm
 import statsmodels.api as sm
+
+import config
 
 
 def _value_at_risk(df: pd.DataFrame, level=0.99, horizon=21) -> pd.Series:
@@ -58,6 +62,7 @@ def _value_at_risk(df: pd.DataFrame, level=0.99, horizon=21) -> pd.Series:
 
     return 1 - np.exp(k1 + z_cf * s)
 
+
 def _max_drawdown(df: pd.DataFrame) -> pd.Series:
     """
     Compute maximum drawdown for each column of log returns.
@@ -84,9 +89,10 @@ def _max_drawdown(df: pd.DataFrame) -> pd.Series:
 
     return pd.Series(results, index=df.columns)
 
+
 def summary_statistics(
     df,
-    annualization_factor=252,
+    annualization_factor=config.ANNUALIZATION,
     var_horizon=21,
     hac_maxlags=None,
 ):
@@ -94,12 +100,25 @@ def summary_statistics(
 
     If hac_maxlags is None, the Newey-West lag is set per column with the
     rule of thumb floor(4 * (T / 100) ** (2 / 9)).
+    Columns with fewer than two observations or constant returns receive
+    NaN Newey-West statistics and emit a warning. A 21-day VaR is labeled
+    monthly; other horizons are labeled by their number of trading days.
     """
     list_tstats = []
     list_pvalue = []
 
     for col in df.columns:
         data = df[col].dropna()
+        if len(data) < 2 or data.nunique() == 1:
+            warnings.warn(
+                f"Newey-West statistics unavailable for {col!r}: "
+                "at least two non-constant observations are required.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            list_tstats.append(np.nan)
+            list_pvalue.append(np.nan)
+            continue
         maxlags = (
             hac_maxlags
             if hac_maxlags is not None
@@ -128,6 +147,11 @@ def summary_statistics(
 
     mean = df.mean()
     std = df.std()
+    var_label = (
+        "99% monthly VaR (Cornish-Fisher)"
+        if var_horizon == 21
+        else f"99% {var_horizon}-day VaR (Cornish-Fisher)"
+    )
 
     return pd.DataFrame(
         {
@@ -147,7 +171,7 @@ def summary_statistics(
             "Newey-West t-statistics": list_tstats,
             "Newey-West p-value": list_pvalue,
             "Maximum drawdown": arr_maxdd,
-            "99% monthly VaR (Cornish-Fisher)": arr_var,
+            var_label: arr_var,
         },
         index=df.columns,
     ).T

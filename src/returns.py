@@ -1,11 +1,20 @@
 import numpy as np
 import pandas as pd
 
+import config
+
 
 def fillna(
     ticker: str,
     df_data: pd.DataFrame
 ):
+    """Forward-fill the ticker's three generic-contract prices in place.
+
+    The valid interval runs from the first to the last row where all three
+    prices are present. Only gaps inside that interval are filled; values
+    outside it are left unchanged. Return the interval's start and end index
+    values, or raise ValueError if no row has all three prices.
+    """
     columns = [f"{ticker}1 Comdty", f"{ticker}2 Comdty", f"{ticker}3 Comdty"]
 
     # Dates where all required generic contracts exist
@@ -36,8 +45,31 @@ def compute_rolling_ret(
         is_on_prompt_contract: bool,
         delta: float = 60/61,
         #delta: float = 40/41,
-        annualization_factor: int = 252,
+        annualization_factor: int = config.ANNUALIZATION,
 ):
+    """Add rolling-contract returns and volatility to df_data in place.
+
+    df_data contains date-indexed M1, M2 and M3 generic-contract prices;
+    df_expiration has a date column named for the ticker. idx_start and
+    idx_end bound the calculation, and is_on_prompt_contract selects whether
+    the initial holding is M1 (True) or M2 (False).
+
+    The holding switches from M1 to M2 after month-end when the following
+    month has an expiry. After an expiry, prices are compared across generic
+    labels to follow the same contract; a special month-end case uses M3 to
+    M2. Expiry handling requires the expiry date to be an observation.
+    The first and last rows of df_data are not calculated; the backtest adds
+    an extra final row so its last real observation can be processed.
+
+    Create or overwrite <ticker>_rolling_ret (daily log returns),
+    <ticker>_rolling_cum_ret (their cumulative sum), and
+    <ticker>_rolling_vol (annualized exponentially weighted root mean square
+    of returns). Volatility starts after 63 non-missing returns, with decay
+    delta and the supplied annualization_factor.
+
+    Price ratios are logged without validating that both prices are positive.
+    The function returns None.
+    """
 
     m1_col = f"{ticker}1 Comdty"
     m2_col = f"{ticker}2 Comdty"

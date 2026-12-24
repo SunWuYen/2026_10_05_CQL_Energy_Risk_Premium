@@ -20,12 +20,14 @@ COT_COLUMNS = [
     "noncomm_long", "noncomm_short", "noncomm_spread",
     "nonrept_long", "nonrept_short",
 ]
+
 DCOT_COLUMNS = [
     "prod_merc_long", "prod_merc_short",
     "swap_long", "swap_short", "swap_spread",
     "m_money_long", "m_money_short", "m_money_spread",
     "other_rept_long", "other_rept_short", "other_rept_spread",
 ]
+
 POSITION_COLUMNS = COT_COLUMNS + DCOT_COLUMNS
 
 # Source column name -> position column (without ticker prefix)
@@ -39,6 +41,7 @@ CFTC_COT_RENAME = {
     "nonrept_positions_long_all": "nonrept_long",
     "nonrept_positions_short_all": "nonrept_short",
 }
+
 CFTC_DCOT_RENAME = {
     "prod_merc_positions_long": "prod_merc_long",
     "prod_merc_positions_short": "prod_merc_short",
@@ -54,6 +57,7 @@ CFTC_DCOT_RENAME = {
     "other_rept_positions_short": "other_rept_short",
     "other_rept_positions_spread": "other_rept_spread",
 }
+
 ICE_RENAME = {
     "Open_Interest_All": "open_interest",
     "Prod_Merc_Positions_Long_All": "prod_merc_long",
@@ -73,11 +77,14 @@ ICE_RENAME = {
     "NonRept_Positions_Short_All": "nonrept_short",
 }
 
+
 def _ticker_columns(ticker: str, columns: list[str]) -> list[str]:
     return [f"{ticker}_{col}" for col in columns]
 
+
 def _ticker_rename(ticker: str, rename: dict[str, str]) -> dict[str, str]:
     return {src: f"{ticker}_{col}" for src, col in rename.items()}
+
 
 def _clean_date_index(
     df: pd.DataFrame,
@@ -89,6 +96,7 @@ def _clean_date_index(
     df.index = pd.to_datetime(df.index, format=date_format, errors="coerce")
     df = df.loc[df.index.notna()]
     return _drop_duplicate_dates(df, label)
+
 
 def _prepare_cftc_frame(
     df_all: pd.DataFrame,
@@ -108,6 +116,7 @@ def _prepare_cftc_frame(
     df = _clean_date_index(df, f"{label} {ticker}")
     return df.rename(columns=_ticker_rename(ticker, rename))
 
+
 def _align_positions(
     df_data: pd.DataFrame,
     df_source: pd.DataFrame,
@@ -118,6 +127,7 @@ def _align_positions(
     aligned = df_source.reindex(df_data.index)
     mask = df_data.index >= pd.Timestamp(start_date)
     df_data.loc[mask, columns] = aligned.loc[mask, columns]
+
 
 def _drop_duplicate_dates(df: pd.DataFrame, label: str) -> pd.DataFrame:
     """Sort by date and keep the last row per duplicated date, with a warning."""
@@ -132,6 +142,7 @@ def _drop_duplicate_dates(df: pd.DataFrame, label: str) -> pd.DataFrame:
             f"{' ...' if len(dates) > 5 else ''}"
         )
     return df.loc[~duplicated].copy()
+
 
 def ice_cot_dcot(
     df_data: pd.DataFrame,
@@ -267,6 +278,7 @@ def ice_cot_dcot(
 
     return df_data
 
+
 def get_cftc_datasets(
     client,
     contract_codes: list[str],
@@ -314,6 +326,7 @@ def get_cftc_datasets(
 
     return df_cot_all, df_dcot_all
 
+
 def cftc_cot_dcot(
     df_data: pd.DataFrame,
     df_cot_all: pd.DataFrame,
@@ -351,6 +364,7 @@ def cftc_cot_dcot(
         )
 
     return df_data
+
 
 def main() -> pd.DataFrame:
 
@@ -422,6 +436,7 @@ def main() -> pd.DataFrame:
     df_dcot_all.to_csv(config.CFTC_DCOT_FILE)
 
     return df_data
+
 
 if __name__ == "__main__":
     df_data = main()

@@ -1,3 +1,4 @@
+from collections import Counter
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -13,6 +14,7 @@ def _finish(
     show: bool,
     plot_data: pd.DataFrame,
 ) -> None:
+    """Save the figure and plotted data when requested, then optionally show it."""
     plt.tight_layout()
     if save_path is not None:
         save_path = Path(save_path)
@@ -31,8 +33,15 @@ def plot_cumulative_returns(
     save_path: Path | None = None,
     show: bool = True,
 ):
-    """
-    Plot cumulative log returns for all columns in df_ret.
+    """Plot cumulative log returns, highlighting benchmark if present.
+
+    df_ret is a date-indexed table of daily strategy log returns. The plot
+    starts at the second observation on or after PERIOD_START and ends at
+    PERIOD_END; values are cumulative sums, not compounded simple returns.
+    If save_path is provided, save the figure at 300 DPI and the plotted
+    series to a same-named CSV. Show the figure only if show is True.
+
+    Return (figure, axes); the caller is responsible for closing the figure.
     """
     period_start_plus_one = df_ret.index[df_ret.index >= config.PERIOD_START][1]
     
@@ -103,8 +112,16 @@ def plot_style_decomposition(
     save_path: Path | None = None,
     show: bool = True,
 ):
-    """
-    Plot cumulative product-level contributions for one style.
+    """Plot cumulative product-level log-return contributions for EWI.
+
+    df_ret_by_product has a (style, date) MultiIndex and one column per
+    product. Select EWI, slice PERIOD_START through PERIOD_END, and cumulatively
+    sum each product's contributions. Missing cumulative values are forward
+    filled.
+
+    If save_path is provided, save the figure at 300 DPI and the plotted
+    series to a same-named CSV. Show the figure only if show is True.
+    Return (figure, axes); the caller is responsible for closing the figure.
     """
      
     df_plot = (
@@ -160,8 +177,18 @@ def plot_grouped_contribution(
     save_path: Path | None = None,
     show: bool = True,
 ):
-    """
-    Plot cumulative grouped product contributions for one style.
+    """Plot cumulative EWI contributions grouped by product.
+
+    df_ret_by_product has a (style, date) MultiIndex and product columns;
+    group_map maps group names to product names. Each area is the cumulative
+    sum of its products' daily contributions, and the black line is their
+    combined total. The plotted dates run from PERIOD_START through PERIOD_END.
+    Each product must appear in exactly one group; missing, duplicate, or
+    unknown products raise ValueError. "Total" is reserved for the total line.
+
+    If save_path is provided, save the figure at 300 DPI and the plotted
+    series to a same-named CSV. Show the figure only if show is True.
+    Return (figure, axes); the caller is responsible for closing the figure.
     """
 
     # Daily product-level contributions
@@ -171,19 +198,36 @@ def plot_grouped_contribution(
         .loc[config.PERIOD_START:config.PERIOD_END]
     )
 
+    if not df_daily_ret.columns.is_unique:
+        raise ValueError("Product columns must be unique.")
+
+    product_counts = Counter(
+        product for products in group_map.values() for product in products
+    )
+    product_columns = set(df_daily_ret.columns)
+    missing = product_columns - product_counts.keys()
+    unknown = product_counts.keys() - product_columns
+    duplicates = [product for product, count in product_counts.items() if count > 1]
+    errors = []
+    if missing:
+        errors.append(f"missing products: {sorted(missing, key=str)}")
+    if duplicates:
+        errors.append(f"duplicate products: {sorted(duplicates, key=str)}")
+    if unknown:
+        errors.append(f"unknown products: {sorted(unknown, key=str)}")
+    if "Total" in group_map:
+        errors.append("'Total' is a reserved group name")
+    if errors:
+        raise ValueError("Invalid group_map: " + "; ".join(errors))
+
     # Group-level daily contributions
     df_group_contrib = pd.DataFrame(
         index=df_daily_ret.index
     )
 
     for group_name, products in group_map.items():
-        available_products = [
-            product for product in products
-            if product in df_daily_ret.columns
-        ]
-
         df_group_contrib[group_name] = (
-            df_daily_ret[available_products]
+            df_daily_ret[products]
             .sum(axis=1)
         )
 
