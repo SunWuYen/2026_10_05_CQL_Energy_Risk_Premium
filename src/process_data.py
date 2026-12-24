@@ -308,7 +308,7 @@ def get_cftc_datasets(
     cot_records = client.get_all(
         dataset_identifier="6dca-aqww",
         where=where_clause,
-        order="report_date_as_yyyy_mm_dd",
+        order="report_date_as_yyyy_mm_dd, :id",
     )
 
     df_cot_all = pd.DataFrame.from_records(cot_records)
@@ -319,7 +319,7 @@ def get_cftc_datasets(
     dcot_records = client.get_all(
         dataset_identifier="72hh-3qpy",
         where=where_clause,
-        order="report_date_as_yyyy_mm_dd",
+        order="report_date_as_yyyy_mm_dd, :id",
     )
 
     df_dcot_all = pd.DataFrame.from_records(dcot_records)

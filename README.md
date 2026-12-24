@@ -38,7 +38,7 @@ or regenerable.
 ## Setup
 
 Python 3.10 or later is required by the source syntax. The current environment
-has been checked with Python 3.13.5.
+has been checked with Python 3.13.5 and pandas 3.0.6.
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
@@ -62,6 +62,7 @@ CFTC public reporting API (Socrata), so processing requires an internet
 connection. The API extracts are also saved under `data/processed/` as
 snapshots because the public source can be revised. `process_data.py` currently
 downloads fresh API data on each run; it does not reuse those saved snapshots.
+Downloads are ordered by report date and CFTC row ID to keep page order stable.
 Duplicate report dates are reported and the last row is retained.
 
 The November 2026 workbook's price and volume sheets both extend through
@@ -77,7 +78,12 @@ The backtest universe includes 10 energy and commodity futures contracts:
 For positioning signals, CO aggregates ICE Brent (CO) with the NYMEX Brent
 look-alike, and CL aggregates NYMEX WTI (CL), ICE WTI and the
 NYMEX WTI financial contract, with each market included at a 1:1
-multiplier. NG positioning is not aggregated with other look-alike contracts.
+multiplier. CO reports on adjacent calendar days in the same Monday–Sunday
+week are paired when the match is unambiguous, using the later as-of date.
+Unmatched reports are used on their own; ambiguous matches raise an error.
+This date-based rule is a proxy for a common reporting cycle, and the two
+markets can have different as-of dates. NG positioning is not aggregated with
+other look-alike contracts.
 For XBW, legacy COT positions for HU and XB are added when both are available,
 and otherwise the available value is used. XBW disaggregated positioning comes
 from XB only; its prices and volume come from the workbook's XBW series.
@@ -227,8 +233,10 @@ the current output.
 ## Data and methodology limitations
 
 - Positioning signals use a fixed three-observation release lag; this does not
-  account for delayed COT releases in holiday weeks. Missing CFTC markets and
-  missing ICE years can leave gaps without an explicit warning.
+  account for delayed COT releases in holiday weeks. Using the later as-of
+  date for matched CO reports does not guarantee both were published by the
+  assumed release date. Missing CFTC markets and missing ICE years can leave
+  gaps without an explicit warning.
 - Generic-contract prices are forward-filled within their valid interval.
   Return calculations do not validate that both prices are positive before
   taking a log ratio, so nonpositive prices can produce invalid or misleading

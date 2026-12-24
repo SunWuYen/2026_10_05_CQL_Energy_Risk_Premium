@@ -65,8 +65,44 @@ def load_data() -> tuple[pd.DataFrame, pd.DataFrame]:
     return df_data, df_expiration
 
 
+def align_co_position_dates(df_data: pd.DataFrame) -> pd.DataFrame:
+    """Align unambiguous adjacent CO report dates to the later date."""
+    columns = {
+        market: [f"{market}_{suffix}" for suffix in POSITION_COLUMNS]
+        for market in ("CO", "CO1")
+    }
+    present = {
+        market: df_data[market_columns].notna().any(axis=1)
+        for market, market_columns in columns.items()
+    }
+    unmatched = present["CO"] ^ present["CO1"]
+    dates = df_data.index[unmatched]
+    matches = []
+    for earlier, later in zip(dates, dates[1:]):
+        if (
+            later - earlier == pd.Timedelta(days=1)
+            and earlier.to_period("W-SUN") == later.to_period("W-SUN")
+            and present["CO"].loc[earlier] != present["CO"].loc[later]
+        ):
+            matches.append((earlier, later))
+
+    matched_dates = [date for match in matches for date in match]
+    if len(matched_dates) != len(set(matched_dates)):
+        raise ValueError("Ambiguous adjacent CO positioning report dates")
+
+    if not matches:
+        return df_data
+    result = df_data.copy()
+    for earlier, later in matches:
+        market = "CO" if present["CO"].loc[earlier] else "CO1"
+        result.loc[later, columns[market]] = df_data.loc[earlier, columns[market]]
+        result.loc[earlier, columns[market]] = np.nan
+    return result
+
+
 def combine_position_markets(df_data: pd.DataFrame) -> pd.DataFrame:
     """Aggregate related markets in main-contract equivalents."""
+    df_data = align_co_position_dates(df_data)
     result = df_data.copy()
     for ticker, markets in POSITION_MARKETS.items():
         for suffix in POSITION_COLUMNS:
