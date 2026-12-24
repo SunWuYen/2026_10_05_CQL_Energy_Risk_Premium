@@ -26,7 +26,6 @@ read as indicating that it is implemented.
 
 ```
 src/             code
-tests/           unit tests
 data/raw/        Bloomberg price/expiration workbook, ICE COTHistYYYY.csv
 data/processed/  output of module 1
 outputs/         tables and figures
@@ -242,9 +241,3 @@ the current output.
   corresponding columns must remain in the same order. If input data ends
   with an empty non-trading-day row, the final valid rolling return may be
   omitted.
-
-## Tests
-
-```bash
-python -m unittest discover -s tests -v
-```
